@@ -65,7 +65,10 @@ def restore(destination):
         try:
             # Publish a complete file exclusively; another concurrent restore may win the race.
             try:
-                os.link(temp, path)
+                if os.name == 'nt':
+                    os.rename(temp, path)  # Windows fails if the destination already exists.
+                else:
+                    os.link(temp, path)
             except FileExistsError:
                 if path.read_bytes() != data:
                     raise
