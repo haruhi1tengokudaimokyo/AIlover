@@ -8,14 +8,15 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus, WebSocketException
 
 from .config import qq_id
-from .conversation import ROLE_ALIASES, ROLE_NAMES, current_role, generate_answer, save_answer
+from .conversation import ROLE_ALIASES, ROLE_NAMES, current_role, find_quote, generate_answer, memory_command, save_answer
 from .events import parse_event
 from .onebot import OneBot, OneBotError
 
 
 logger = logging.getLogger(__name__)
 ROLES = '、'.join(ROLE_NAMES.values())
-HELP = f'发送 /角色 查看角色，发送 /角色 萤 切换；可选 {ROLES}。'
+HELP = f'发 /角色 查看或 /角色 萤 切换，可选 {ROLES}。发 /记忆 查看记忆，/清空会话 查看清空方式。'
+COMMANDS = frozenset(('/角色', '/role', '/帮助', '/help', '/记忆', '/清空会话'))
 
 
 class QQBot:
@@ -57,30 +58,48 @@ class QQBot:
         try:
             answer = None
             text = message.text
+            command, *args = text.split(maxsplit=1)
+            argument = args[0] if args else ''
+            if message.group_id and not message.mentioned and command in COMMANDS:
+                return
+            quote = await find_quote(message) if message.reference is not None else None
+            if message.group_id and not message.mentioned and not quote:
+                return
             if len(text) > 2000:
                 reply = '这条消息太长了，请发不超过 2000 字的文字。'
             elif text in ('/帮助', '/help'):
                 reply = HELP
-            elif (words := text.split(maxsplit=1))[0] in ('/角色', '/role'):
-                if len(words) == 1:
+            elif command in ('/角色', '/role'):
+                if not argument:
                     reply = f'当前角色：{ROLE_NAMES[await current_role(message)]}。{HELP}'
-                elif new_role := ROLE_ALIASES.get(words[1].casefold()):
+                elif new_role := ROLE_ALIASES.get(argument.casefold()):
                     reply = f'已切换到{ROLE_NAMES[await current_role(message, new_role)]}。'
                 else:
                     reply = f'可选角色：{ROLES}。例如 /角色 萤。'
+            elif command == '/记忆':
+                actions = {'': 'status', '开启': 'on', '关闭': 'off'}
+                if argument in actions:
+                    reply = await memory_command(message, await current_role(message), actions[argument])
+                else:
+                    reply = '发 /记忆 查看，或在私聊中发 /记忆 开启、/记忆 关闭。'
+            elif command == '/清空会话':
+                if argument == '确认':
+                    reply = await memory_command(message, await current_role(message), 'clear')
+                else:
+                    reply = '发 /清空会话 确认，删除当前角色在这里与您的本机聊天记录和记忆。'
             else:
                 try:
                     async with asyncio.timeout(40):
-                        answer = await generate_answer(message)
+                        answer = await generate_answer(message, quote)
                     reply = answer.text
                 except Exception as exc:
                     logger.warning('QQ text generation failed (%s)', type(exc).__name__)
                     reply = '我现在没能生成回复，稍后再聊吧。'
             if message.group_id:
                 self.attempts[message.group_id].append(self.clock())
-            await peer.send_text(message, reply)
+            reply_id = await peer.send_text(message, reply)
             if answer:
-                await save_answer(message, answer)
+                await save_answer(message, answer, reply_id)
         except Exception as exc:
             logger.warning('QQ reply or history write failed (%s)', type(exc).__name__)
         finally:

@@ -3,6 +3,8 @@ import asyncio
 import json
 from itertools import count
 
+from .events import onebot_message_id
+
 
 class OneBotError(RuntimeError):
     pass
@@ -56,4 +58,5 @@ class OneBot:
     async def send_text(self, message, text):
         field, target = ('group_id', message.group_id) if message.group_id else ('user_id', message.user_id)
         action = 'send_group_msg' if message.group_id else 'send_private_msg'
-        await self.call(action, {field: target, 'message': [{'type': 'text', 'data': {'text': text}}]})
+        result = await self.call(action, {field: target, 'message': [{'type': 'text', 'data': {'text': text}}]})
+        return onebot_message_id(result.get('message_id'))

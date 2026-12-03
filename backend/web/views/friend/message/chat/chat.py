@@ -52,7 +52,7 @@ class SSERenderer(BaseRenderer):
         return json.dumps(data, ensure_ascii=False) if isinstance(data, (dict, list)) else data
 
 
-def add_system_prompt(state, friend, message, *, reply_guidance='', omit_role_examples=False):
+def add_system_prompt(state, friend, message, *, reply_guidance='', omit_role_examples=False, channel_notes=()):
     from web.documents.utils.address_context import current_address_context
     from web.documents.utils.context_builder import ContextBuilder
     from web.documents.utils.conversation_policy import conversation_policy, role_profile
@@ -84,8 +84,10 @@ def add_system_prompt(state, friend, message, *, reply_guidance='', omit_role_ex
     if 'address' in tasks:
         memories, address_guidance = current_address_context(message, memories)
         reply_guidance = '\n'.join(filter(None, (reply_guidance, address_guidance)))
-    memories = [{k: v for k, v in item.items() if k not in ('address_boundary_override', 'address_boundary')}
-                for item in memories]
+    memories = list(channel_notes) + [
+        {k: v for k, v in item.items() if k not in ('address_boundary_override', 'address_boundary')}
+        for item in memories
+    ]
     mode = os.getenv('ROLEPLAY_RAG_MODE', 'story')
     budget = int(os.getenv('STORY_CONTEXT_BUDGET', '16000')) if tasks or mode in ('story', 'off') else None
     full_reason = full_context_reason(friend.character, identity, legacy_memory, message, history, memories) if tasks else ''
@@ -151,9 +153,12 @@ def add_system_prompt(state, friend, message, *, reply_guidance='', omit_role_ex
     return {'messages': messages, 'trace': trace}
 
 
-def add_recent_messages(state, friend):
-    rows = list(Message.objects.filter(friend=friend, pk__gt=friend.memory_floor).exclude(output='')
-                .exclude(memoryjob__error_code='request_epoch_changed').order_by('-id')[:10])
+def add_recent_messages(state, friend, *, limit=10, since=None):
+    queryset = Message.objects.filter(friend=friend, pk__gt=friend.memory_floor).exclude(output='').exclude(
+        memoryjob__error_code='request_epoch_changed')
+    if since is not None:
+        queryset = queryset.filter(create_time__gte=since)
+    rows = list(queryset.order_by('-id')[:limit])
     messages = []
     if not rows and friend.character.greeting:
         messages.append(AIMessage(friend.character.greeting))
