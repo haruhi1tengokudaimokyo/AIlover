@@ -1,5 +1,7 @@
 # AIlover — 二次元角色 AI 聊天桌面应用
 
+QQ 版可让一个 QQ 号收发文字，在私聊或经授权的群聊使用四个角色。安装工具、角色命令和限频配置见 [QQ 版说明](docs/QQ_VERSION.md)。
+
 四个角色的默认文字聊天现支持按用户选择停用或恢复称呼、认真倾听、连续代写，以及说明外部账号和设备的操作限制。最终版与原版在 20 个新场景中直接比较，另以公开的中文意图语料检查分流。[本机启动](docs/QUICK_LAUNCH.md) · [聊天效果与局限](docs/evaluation/DEFAULT_CHAT_BEHAVIOR_20261203.md) · [四轮评测数据](docs/evaluation/DEFAULT_CHAT_SCORES_20261203.json) · [空间清理记录](docs/evaluation/WORKSPACE_CLEANUP_20261203.md)
 
 2026-10-14源码升级已实现Phase1–4工程链路：带来源KAG上下文、双通道Hybrid RAG、结构化记忆、可中断语音、离线消融及私有开发证据面板。默认本地风格bundle已构建；真实Lore及人物还原质量尚待人工审核和真实模型评测。见 [最终交付与命令](docs/PHASE4_DELIVERY.md)、[评测](docs/EVALUATION.md)、[技术亮点](PROJECT_TECHNICAL_HIGHLIGHTS.md)。旧EXE需要重建验收；以下旧素材/音色说明不属于本轮实施，本轮不进行模型训练。
