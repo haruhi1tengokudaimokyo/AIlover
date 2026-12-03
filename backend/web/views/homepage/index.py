@@ -3,6 +3,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from web.models.character import Character
 from web.views.friend.get_or_create import _character_payload
+from web.service_status import ServiceStatusSnapshot
 
 class HomepageIndexView(APIView):
     def get(self, request):
@@ -16,6 +17,7 @@ class HomepageIndexView(APIView):
         characters = Character.objects.select_related('author__user')
         if query:
             characters = characters.filter(Q(name__icontains=query) | Q(profile__icontains=query))
+        services = ServiceStatusSnapshot()
         return Response({'result': 'success', 'characters': [
-            _character_payload(character) for character in characters.order_by('id')[offset:offset + 20]
+            _character_payload(character, services) for character in characters.order_by('id')[offset:offset + 20]
         ]})

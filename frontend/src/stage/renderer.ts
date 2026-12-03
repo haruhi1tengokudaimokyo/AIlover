@@ -13,6 +13,7 @@ export interface StageCharacter {
   background_image: string
   greeting?: string
   quick_replies?: string[]
+  voice_available?: boolean
   assets?: CharacterAssets
 }
 /** Runtime integrations must implement this lifecycle; static mode never needs WebGL. */

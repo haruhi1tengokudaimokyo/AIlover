@@ -57,11 +57,13 @@ def setup_env():
 
 
 def find_free_port(preferred: int) -> int:
-    for port in [preferred] + list(range(preferred + 1, preferred + 20)):
+    # Windows can reserve a whole block (e.g. 8000..8019). Port 0 lets the
+    # OS choose an available local port without changing system settings.
+    for port in [preferred] + list(range(preferred + 1, preferred + 20)) + [0]:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             try:
                 s.bind(('127.0.0.1', port))
-                return port
+                return s.getsockname()[1]
             except OSError:
                 continue
     raise RuntimeError('找不到可用端口')
@@ -94,11 +96,12 @@ def migrate_safely():
 
 def wait_ready(port: int, timeout: float = 30.0) -> bool:
     import urllib.request
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            urllib.request.urlopen(f'http://127.0.0.1:{port}/', timeout=1)
-            return True
+            with opener.open(f'http://127.0.0.1:{port}/', timeout=1) as response:
+                return response.status == 200
         except Exception:
             time.sleep(0.3)
     return False

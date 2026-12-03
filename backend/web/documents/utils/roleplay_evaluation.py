@@ -23,7 +23,7 @@ from web.views.friend.message.memory.structured import enqueue, process_job, del
 
 
 class OfflineModel:
-    def invoke(self, inputs, **kwargs):
+    async def ainvoke(self, inputs, **kwargs):
         return {'messages': [AIMessage('合成回复，仅验证评测流水线。')]}
 
 
@@ -52,8 +52,11 @@ def run_evaluation(command, options, graph):
     if not options['run'] and not options['offline']:
         command.stdout.write(f'已验证 {len(cases)} 个评估用例；未调用模型。显式加 --run 才生成真实回复。')
         return
-    if options['run'] and not os.getenv('API_KEY', '').strip():
-        raise CommandError('尚未配置 API_KEY')
+    from web.character_runtime import character_route
+    route = character_route(options['slug']) if options['run'] else None
+    key_env = route.get('key_env', 'DASHSCOPE_API_KEY' if route.get('provider') == 'dashscope' else '') if route else 'API_KEY'
+    if options['run'] and key_env and not os.getenv(key_env, '').strip():
+        raise CommandError(f'尚未配置 {key_env}')
     output = Path(options['output']) if options['output'] else Path(settings.DATA_DIR) / 'evaluations' / f'{options["slug"]}-{time.time_ns()}.json'
     output.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -65,13 +68,15 @@ def run_evaluation(command, options, graph):
     card = ({'name': '合成评测角色', 'profile': '仅用于软件契约测试，不是原作人物。', 'slug': 'synthetic'}
             if options['offline'] else json.loads((Path(settings.BASE_DIR) / 'seed_cards' / f'{options["slug"]}.json').read_text(encoding='utf-8')))
     report = {'version': 2, 'requested_slug': options['slug'], 'actual_character': card['slug'],
-              'model': 'offline_placeholder_not_role_quality' if options['offline'] else os.getenv('MODEL', 'deepseek-v3.2'),
+              'model': 'offline_placeholder_not_role_quality' if options['offline'] else (route['model'] if route else os.getenv('MODEL', 'deepseek-v3.2')),
+              'provider': 'offline' if options['offline'] else (route.get('provider', 'openai-compatible') if route else 'openai-compatible'),
               'offline': options['offline'], 'requires_human_review': True,
               'memory_implementation': 'actual_structured_memory_in_isolated_sqlite',
               'input_fingerprint': hashlib.sha256(json.dumps(cases, sort_keys=True).encode()).hexdigest(),
               'history_pairs': options['history_pairs'], 'isolated_database_deleted': False,
-              'model_parameters': {key: os.getenv(key, default) for key, default in (
-                  ('LLM_TEMPERATURE', '0.95'), ('LLM_TOP_P', '0.9'), ('LLM_FREQUENCY_PENALTY', '0.4'), ('LLM_PRESENCE_PENALTY', '0.3'))}, 'cases': []}
+              'model_parameters': ({'temperature': .8, 'max_tokens': 1000} if route and route.get('provider') == 'dashscope' else
+                  {key: os.getenv(key, default) for key, default in (
+                  ('LLM_TEMPERATURE', '0.95'), ('LLM_TOP_P', '0.9'), ('LLM_FREQUENCY_PENALTY', '0.4'), ('LLM_PRESENCE_PENALTY', '0.3'))}), 'cases': []}
     def save():
         partial = output.with_name(output.name + '.partial-' + uuid.uuid4().hex)
         partial.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
@@ -85,7 +90,9 @@ def run_evaluation(command, options, graph):
                 if attempt == 5:
                     raise
                 time.sleep(.05 * (attempt + 1))
-    app = OfflineModel() if options['offline'] else graph.create_app()
+    app = OfflineModel() if options['offline'] else graph.create_app(options['slug'])
+    # Reuse one event loop for the async provider and its HTTP client lifetime.
+    runner = asyncio.Runner()
     try:
         with isolated_store() as alias:
             fixture_rows = []
@@ -133,7 +140,8 @@ def run_evaluation(command, options, graph):
                             inputs = add_system_prompt({'messages': history + [HumanMessage(text)]}, friend, text)
                         started = time.monotonic()
                         try:
-                            reply = app.invoke({'messages': inputs['messages']}, config={'recursion_limit': 12})['messages'][-1].content
+                            response_message = runner.run(app.ainvoke({'messages': inputs['messages']}, config={'recursion_limit': 12}))['messages'][-1]
+                            reply = response_message.content
                             if not isinstance(reply, str) or not reply.strip():
                                 raise ValueError('invalid_model_reply')
                             message = Message.objects.create(friend=friend, user_message=text, output=reply[:5000], input='')
@@ -147,10 +155,15 @@ def run_evaluation(command, options, graph):
                             checks = ({key: (key not in active if value == '__absent__' else active.get(key) == value)
                                        for key, value in expected.items()} if expected is not None and variant == 'story_memory' else None)
                             turns.append({'user': text, 'reply': reply, 'seconds': round(time.monotonic() - started, 3),
+                                          'usage': getattr(response_message, 'usage_metadata', None),
+                                          'input_sha256': hashlib.sha256(json.dumps([
+                                              {'role': m.type, 'content': m.content} for m in inputs['messages']],
+                                              ensure_ascii=False, sort_keys=True).encode('utf-8')).hexdigest(),
                                           'trace': inputs.get('trace', {}), 'memory_state_checks': checks,
                                           'objective_reply_checks': {f'avoids:{word}': word not in reply for word in case.get('forbidden_reply_fragments', [])}})
                         except Exception as exc:
-                            turns.append({'user': text, 'error_type': type(exc).__name__})
+                            turns.append({'user': text, 'error_type': type(exc).__name__,
+                                          'error_code': getattr(exc, 'code', None)})
                             break
                     report['cases'].append({'id': case['id'], 'variant': variant, 'identity_mode': identity,
                                             'review': case['review'], 'turns': turns, 'human_score': None,
@@ -161,9 +174,11 @@ def run_evaluation(command, options, graph):
         report['isolated_database_deleted'] = True
     finally:
         try:
-            asyncio.run(graph.close_app(app))
+            runner.run(graph.close_app(app))
             report['model_client_closed'] = True
         except Exception:
             report['model_client_closed'] = False
+        finally:
+            runner.close()
         save()
     command.stdout.write(f'报告：{output}；相似度需人工评审，Mock 回复不能评价角色效果。')

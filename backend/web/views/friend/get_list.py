@@ -4,6 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 
 from web.models.friend import Friend
 from web.views.friend.get_or_create import _character_payload
+from web.service_status import ServiceStatusSnapshot
 
 
 class GetListFriendView(APIView):
@@ -15,11 +16,12 @@ class GetListFriendView(APIView):
                 me__user=request.user
             ).order_by('-update_time')[items_count: items_count + 20]
             friends = []
+            services = ServiceStatusSnapshot()
             for friend in friends_raw:
                 character = friend.character
                 friends.append({
                     'id': friend.id,
-                    'character': _character_payload(character),
+                    'character': _character_payload(character, services),
             })
             return Response({
                 'result': 'success',

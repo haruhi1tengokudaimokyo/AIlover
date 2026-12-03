@@ -5,7 +5,8 @@ import uuid
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import patch, AsyncMock, Mock
+from langchain_core.messages import AIMessage
 from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -21,6 +22,34 @@ from web.views.friend.message.memory.structured import delete_item
 
 
 class EvaluationIsolationTests(TestCase):
+    def test_hosted_evaluation_uses_character_route_and_async_provider(self):
+        alias = 'evaluation_hosted_fixture'
+        app = Mock()
+        app.ainvoke = AsyncMock(return_value={'messages': [AIMessage('这是路由测试回复。')]})
+        route = {'provider': 'dashscope', 'model': 'specific-hika-deployment', 'key_env': 'TEST_ROLE_KEY'}
+        before = Message.objects.count()
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(type(self), 'databases', type(self).databases | {alias}), \
+             patch('web.documents.utils.evaluation_store.uuid.uuid4', return_value=SimpleNamespace(hex='hosted_fixture')), \
+             patch('web.character_runtime.character_route', return_value=route), \
+             patch('web.documents.utils.roleplay_evaluation.read_channel', return_value=[]), \
+             patch('web.management.commands.evaluate_roleplay.ChatGraph.create_app', return_value=app) as factory, \
+             patch('web.management.commands.evaluate_roleplay.ChatGraph.close_app', new_callable=AsyncMock) as close, \
+             patch.dict(os.environ, API_KEY='', TEST_ROLE_KEY='fixture-not-a-real-key'):
+            target = Path(directory) / 'report.json'
+            call_command('evaluate_roleplay', run=True, slug='hika', include_extended=True,
+                         case='identity_real_user', variant='baseline', output=str(target), stdout=StringIO())
+            report = json.loads(target.read_text(encoding='utf-8'))
+        factory.assert_called_once_with('hika')
+        app.ainvoke.assert_awaited_once()
+        app.invoke.assert_not_called()
+        close.assert_awaited_once_with(app)
+        self.assertEqual(report['model'], 'specific-hika-deployment')
+        self.assertEqual(report['provider'], 'dashscope')
+        self.assertEqual(report['cases'][0]['turns'][0]['reply'], '这是路由测试回复。')
+        self.assertEqual(Message.objects.count(), before)
+        self.assertNotIn('fixture-not-a-real-key', json.dumps(report))
+
     def test_disposable_database_routes_reads_writes_and_restores_default_on_failure(self):
         alias = 'evaluation_isolation_fixture'
         before = User.objects.count()

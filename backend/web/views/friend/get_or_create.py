@@ -5,11 +5,12 @@ from rest_framework.permissions import IsAuthenticated
 from web.models.friend import Friend
 from web.models.user import UserProfile
 from web.views.friend.assets import portrait_url_for, display_asset_url_for
+from web.service_status import ServiceStatusSnapshot
 import json
 import re
 
 
-def _character_payload(character):
+def _character_payload(character, services=None):
     try:
         quick_replies = json.loads(character.quick_replies or '[]')
     except (ValueError, TypeError):
@@ -20,10 +21,14 @@ def _character_payload(character):
     author = character.author
     description = re.sub(r'【[^】]*】', '', character.profile).strip().split('。')[0][:140]
     description = re.sub(r'^你是', '', description)
+    capability = (services or ServiceStatusSnapshot()).for_role(character.slug)
     return {
         'id': character.id,
         'name': character.name,
         'slug': character.slug or '',
+        # Configuration availability only, not a network health check.
+        'voice_available': capability['voice']['configured'],
+        'voice_status': capability['voice']['status'],
         'profile': character.profile,
         'description': description + ('。' if description else ''),
         'greeting': character.greeting or '',

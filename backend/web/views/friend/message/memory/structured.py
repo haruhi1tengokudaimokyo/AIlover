@@ -5,8 +5,9 @@ import re
 import uuid
 from datetime import timedelta
 from django.db import transaction, OperationalError
-from django.db.models import F, Q
+from django.db.models import Case, F, Q, Value, When
 from django.utils.timezone import now
+from web.documents.utils.story_retriever import GENERIC_TERMS, terms
 from web.models.friend import Friend, Message, MemoryItem, MemoryChange, MemoryJob
 
 
@@ -18,6 +19,85 @@ def structured_enabled():
     return os.getenv('MEMORY_MODE', 'structured') == 'structured'
 
 
+ADDRESS_PREFIX = 'address_boundary:'
+_QUOTED = re.compile(r'''“[^”]*(?:”|$)|「[^」]*(?:」|$)|『[^』]*(?:』|$)|‘[^’]*(?:’|$)|"[^"]*(?:"|$)|'[^']*(?:'|$)''')
+_INDIRECT_CLAUSE = re.compile(
+    r'如果|假如|假设|例如|比方说|举个例子|(?:翻译|转述|引用|台词|原文|剧本).{0,10}[，,：:「]|'
+    r'(?:他|她|别人|朋友|同事|老师|室友|妈妈|爸爸).{0,10}(?:说|讲|问|写道|告诉我|要求我)[：:，,「]|'
+    r'^(?!我(?:想|要|是想)?说)[^，,：:]{1,16}(?:说|写道|问道|提到)[：:，,]')
+_ADDRESS_START = r'(?:(?:以后|今后|现在|从现在起|那就|其实|请|麻烦你|你|就))*'
+_CALL_ME = r'(?:称呼我(?:为)?|叫我|喊我)'
+_TITLE = r'(?:「(?P<quoted>\w{1,20})」|(?P<bare>\w{1,20}?))(?:这个称呼|这种称呼)?(?:就好|就行|就可以|吧|了|啦)?'
+_ADDRESS_FORMS = [
+    ('deny', re.compile(_ADDRESS_START + r'(?:(?:不要|别|不用)(?:再)?' + _CALL_ME + r'|'
+                        r'(?:我)?(?:不太?|不再)(?:习惯|喜欢|想)(?:被(?:称呼为|称为|叫作|叫做|称作|叫|喊)|'
+                        r'(?:你|别人)?' + _CALL_ME + r'))' + _TITLE)),
+    ('deny', re.compile(_ADDRESS_START + r'(?:我)?不(?:太)?(?:喜欢|习惯|接受)'
+                        r'(?=.{1,25}(?:这个称呼|这种称呼)$)' + _TITLE)),
+    ('deny', re.compile(_ADDRESS_START + r'(?:别|不要)(?:再)?用' + _TITLE + r'(?:来)?称呼我')),
+    ('allow', re.compile(_ADDRESS_START + r'(?:又|重新|还是)?(?:可以|能)(?:再|重新|继续)?' + _CALL_ME + _TITLE)),
+    ('prefer', re.compile(_ADDRESS_START + r'(?:还是|改为|改|换成)?' + _CALL_ME + _TITLE)),
+]
+
+
+def _user_clauses(text):
+    # Mask punctuation inside quotations before splitting. Preserve a quoted
+    # single nickname so that an outer, direct instruction can refer to it.
+    def quote(match):
+        raw = match[0]
+        closers = {'“': '”', '「': '」', '『': '』', '‘': '’'}
+        value = raw[1:-1]
+        if raw[-1] == closers.get(raw[0], raw[0]) and re.fullmatch(r'\w{1,20}', value):
+            return '「' + value + '」'
+        return '◆'
+
+    masked = _QUOTED.sub(quote, text[:2000])
+    for sentence in re.finditer(r'([^。！？!?；;\n]+)([。！？!?；;\n]*)', masked):
+        if _INDIRECT_CLAUSE.search(sentence[1]):
+            continue
+        clauses = sentence[1].split('，')
+        parts = [part.strip() for clause in clauses for part in clause.split(',')]
+        for pos, part in enumerate(parts):
+            yield part, sentence[2] if pos == len(parts) - 1 else '，'
+
+
+def _address(clause):
+    for action, pattern in _ADDRESS_FORMS:
+        match = pattern.fullmatch(clause)
+        if match:
+            term = match['quoted'] or match['bare']
+            # An unquoted verb phrase after 叫我 can ask someone to do a task.
+            if not match['quoted'] and (re.search(r'^(?:去|来帮|帮|起床|加班|醒|做作业)|'
+                                                  r'好吗|行吗|是不是|的话|的时候|怎么|什么意思|[吗呢么]$', term)):
+                return None
+            return action, term
+    return None
+
+
+def extract_address_boundaries(text):
+    """Return only direct user choices, keeping the latest decision per title."""
+    decisions = {}
+    for clause, punctuation in _user_clauses(text):
+        if '?' in punctuation or '？' in punctuation:
+            continue
+        choice = _address(re.sub(r'^(?:说错了|更正|纠正)[：:]?', '', clause).strip())
+        if choice:
+            action, term = choice
+            decisions[term] = {'term': term, 'allowed': action != 'deny'}
+    return list(decisions.values())
+
+
+def address_boundary_key(term):
+    # Tombstones keep their stable key after all user text has been scrubbed.
+    return ADDRESS_PREFIX + hashlib.sha256(term.encode('utf-8')).hexdigest()
+
+
+def _address_fact(term, allowed, corrected=True):
+    text = f'用户明确允许被称呼为「{term}」' if allowed else f'用户明确要求不要称呼其为「{term}」'
+    return dict(kind='semantic', key=address_boundary_key(term), corrected=corrected,
+                content={'text': text, 'term': term, 'allowed': allowed})
+
+
 def extract_explicit(text):
     """Intentionally narrow Chinese extractor; never inspect assistant replies.
 
@@ -25,8 +105,7 @@ def extract_explicit(text):
     instructions. Unknown facts are ignored instead of being guessed.
     """
     records, correction_scope = [], False
-    for fragment in re.finditer(r'([^。！？!?；;，,\n]+)([。！？!?；;，,\n]*)', text[:2000]):
-        clause, punctuation = fragment[1].strip(), fragment[2]
+    for clause, punctuation in _user_clauses(text):
         if any(mark in punctuation for mark in '？?'):
             correction_scope = False
             continue
@@ -36,13 +115,24 @@ def extract_explicit(text):
         if any(mark in punctuation for mark in '。！？!?\n'):
             correction_scope = False
         clause = re.sub(r'^(?:说错了|更正|纠正)[：:]?', '', clause).strip()
-        name = re.fullmatch(r'(?:请)?(?:叫我|称呼我|我叫|我的名字是)([\w\u3400-\u9fff]{1,20})(?:吧)?', clause)
-        if name:
-            value = name[1]
+        choice = _address(clause)
+        if choice and choice[0] != 'prefer':
+            allowed = choice[0] == 'allow'
+            records.append(_address_fact(choice[1], allowed, corrected=allowed or corrected))
+            continue
+        name = re.fullmatch(r'(?:请)?(?:我叫|我的名字是)(\w{1,20})', clause)
+        if name or choice:
+            value = name[1] if name else choice[1]
             if value.endswith('吧'):
                 value = value[:-1]
             if value:
-                records.append(dict(kind='semantic', key='name', content={'text': f'用户希望被称呼为{value}', 'value': value}, corrected=corrected))
+                content = {'text': f'用户希望被称呼为{value}', 'value': value}
+                if choice:
+                    content['address_request'] = True
+                records.append(dict(kind='semantic', key='name', content=content,
+                                    corrected=corrected or clause.startswith(('改叫', '以后改叫'))))
+                if choice and any(r['key'] == address_boundary_key(value) for r in records):
+                    records.append(_address_fact(value, True))
             continue
         preference = re.fullmatch(r'(?:其实)?我(?:(其实|现在|已经))?(不再喜欢|不喜欢|喜欢|不再喝|不喝|喝|不再吃|不吃|吃)(咖啡|茶|奶茶|牛奶|甜食|辣食|辣椒)(?:了)?', clause)
         if preference:
@@ -115,6 +205,16 @@ def apply_job(job_id, token, extractor=extract_explicit):
                                                              memory_legacy_retired=True)
         if not changed:
             raise MemoryConflict('revision_changed')
+        # A normal request to use a name lives in the existing name record.
+        # If that name had a boundary, also update its independent decision.
+        for fact in list(facts):
+            if (isinstance(fact, dict) and fact.get('key') == 'name' and isinstance(fact.get('content'), dict)
+                    and fact['content'].get('address_request')):
+                term = fact['content']['value']
+                key = address_boundary_key(term)
+                if (not any(isinstance(f, dict) and f.get('key') == key for f in facts)
+                        and MemoryItem.objects.filter(friend=friend, key=key).exists()):
+                    facts.append(_address_fact(term, True))
         for fact in facts:
             if (not isinstance(fact, dict) or fact.get('kind') not in ('semantic', 'episodic', 'state')
                     or not isinstance(fact.get('key'), str) or not 1 <= len(fact['key']) <= 160
@@ -122,6 +222,11 @@ def apply_job(job_id, token, extractor=extract_explicit):
                     or not isinstance(fact['content'].get('text'), str) or not 1 <= len(fact['content']['text']) <= 500):
                 raise ValueError('invalid_extraction')
             item = MemoryItem.objects.filter(friend=friend, key=fact['key']).first()
+            if (fact['key'].startswith(ADDRESS_PREFIX) and fact['content'].get('allowed') is False
+                    and MemoryItem.objects.filter(friend=friend, key='name', status='active', content__address_request=True,
+                                                  content__value=fact['content']['term'],
+                                                  evidence_id__gt=job.message_id).exists()):
+                continue
             if item and (job.message_id <= max(item.evidence_id, item.blocked_through_id)
                          or (item.manual and not fact.get('corrected'))):
                 continue
@@ -198,6 +303,9 @@ def edit_item(friend, item, text, expected_revision):
         item.refresh_from_db()
         item.content = {'text': text.strip()}
         item.manual, item.status, item.version = True, 'active', item.version + 1
+        if item.key.startswith(ADDRESS_PREFIX):
+            latest = Message.objects.filter(friend=friend).order_by('-pk').values_list('pk', flat=True).first()
+            item.blocked_through_id = max(item.blocked_through_id, latest or 0)
         item.confidence = None
         item.update_time = now()
         item.save()
@@ -219,19 +327,94 @@ def delete_item(friend, item, expected_revision):
         _change(item, 'forget', actor='manual')
 
 
-def retrieve_memories(friend, query='', k=12):
-    if not friend.memory_enabled:
-        return []
-    eligible = MemoryItem.objects.filter(friend=friend, status='active').filter(
-        Q(expires_at__isnull=True) | Q(expires_at__gt=now()))
+# A bare topic can be a follow-up. Greetings and conversational filler carry no
+# topic of their own; avoid scanning older JSON fields on these turns.
+MEMORY_FILLER = re.compile(
+    r'还记不记得|记不记得|还记得|记得|还记着|之前|以前|上次|我们|咱们|你说过|我说过|'
+    r'你提过|我提过|你知道|我想问|是什么|怎么回事|怎么样|你好|您好|谢谢你?|'
+    r'早上好|晚上好|早安|晚安|再见|拜拜|在吗|哈哈+|嗯+|好的|好呀|辛苦了')
+MEMORY_GENERIC = GENERIC_TERMS | {'用户', '提出', '待续', '一下', '了吗', '的吗', '还要', '记忆'}
+HISTORY_QUERY = re.compile(r'记得|记着|记不记|之前|以前|上次|说过|提过|答应|约好|约定|更正|改成|'
+                          r'下次|聊过|[?？]|吗|什么|哪个|哪里|哪天|几点|多少')
+
+
+def _pinned_order():
+    return Case(When(key__startswith=ADDRESS_PREFIX, content__allowed=False, then=3),
+                When(key='name', then=2), When(key__startswith=ADDRESS_PREFIX, then=1), default=0).desc()
+
+
+def _recent_candidates(eligible, k):
     rows = list(eligible.exclude(key='name').order_by('-update_time', '-pk')[:100])
-    name = eligible.filter(key='name').first()
-    if name:
-        rows.append(name)
+    pinned = eligible.filter(Q(key='name') | Q(key__startswith=ADDRESS_PREFIX)).order_by(
+        _pinned_order(), '-update_time', '-pk')[:k + 1]
+    return list({item.pk: item for item in [*rows, *pinned]}.values())
+
+
+def _lexical_candidates(eligible, query, k):
+    window = max(100, k)
+    rows = list(eligible.order_by(_pinned_order(),
+                                  '-update_time', '-pk')[:window + 1])
+    words = terms(MEMORY_FILLER.sub(' ', query)) - MEMORY_GENERIC
+    words = {w for w in words if len(w) > 1 or w == query.strip()}
+    # Bound both the number of substring tests and the number of materialized
+    # candidates. Use only current MemoryItem text, including manual edits.
+    if len(rows) > window and words and (HISTORY_QUERY.search(query) or len(query.strip()) <= 6):
+        probes = sorted(words, key=lambda w: (-query.rfind(w), w))[:8]
+        matches = Q()
+        score = Value(0)
+        for word in probes:
+            contains = Q(content__text__icontains=word)
+            matches |= contains
+            score += Case(When(contains, then=1), default=0)
+        older = eligible.filter(matches).order_by(score.desc(), '-update_time', '-pk')[:k]
+        rows = list({item.pk: item for item in [*rows, *older]}.values())
+    return rows, words
+
+
+def retrieve_memories(friend, query='', k=12):
+    if not friend.memory_enabled or k <= 0:
+        return []
+    eligible = MemoryItem.objects.filter(friend=friend, friend__memory_enabled=True, status='active').filter(
+        Q(expires_at__isnull=True) | Q(expires_at__gt=now()))
+    query = query or ''
+    lexical = os.getenv('MEMORY_RETRIEVAL_MODE') == 'lexical'
+    if lexical:
+        query = query[:2000].casefold()
+        rows, words = _lexical_candidates(eligible, query, k)
+    else:
+        rows, words = _recent_candidates(eligible, k), ()
+
+    decisions = {}
+    for item in rows:
+        term, allowed = item.content.get('term'), item.content.get('allowed')
+        if isinstance(term, str) and type(allowed) is bool and item.key == address_boundary_key(term):
+            decisions[item.pk] = {'term': term, 'allowed': allowed}
+    denied = {d['term'] for d in decisions.values() if not d['allowed']}
+    rows = [r for r in rows if r.key != 'name' or r.content.get('value') not in denied]
+
     def rank(item):
-        # Name is always useful; explicit topic overlap favors related stable facts.
         subject = item.content.get('subject', '')
-        return (item.key == 'name', bool(subject and subject in query), item.kind == 'state', item.update_time)
+        if not isinstance(subject, str):
+            subject = ''
+        if lexical:
+            subject = subject.casefold()
+        text = item.content.get('text', '').casefold() if words else ''
+        blocked = item.pk in decisions and not decisions[item.pk]['allowed']
+        return (blocked, item.key == 'name', item.key.startswith(ADDRESS_PREFIX), bool(subject and subject in query),
+                sum(w in text for w in words), item.kind == 'state', item.update_time, item.pk)
+
     rows.sort(key=rank, reverse=True)
-    return [dict(id=f'memory:{r.pk}', text=r.content.get('text', ''), kind=r.kind, version=r.version,
-                 source_message_id=r.source_message_id) for r in rows[:k] if r.content.get('text')]
+    result = []
+    for item in rows[:k]:
+        if not item.content.get('text'):
+            continue
+        record = dict(id=f'memory:{item.pk}', text=item.content['text'], kind=item.kind,
+                      version=item.version, source_message_id=item.source_message_id)
+        if item.pk in decisions:
+            record['address_boundary'] = decisions[item.pk]
+        elif item.manual and item.key.startswith(ADDRESS_PREFIX):
+            # The caller can suppress old nearby declarations without recovering
+            # the erased nickname or re-interpreting the user's free-form text.
+            record['address_boundary_override'] = {'key': item.key, 'through_message_id': item.blocked_through_id}
+        result.append(record)
+    return result

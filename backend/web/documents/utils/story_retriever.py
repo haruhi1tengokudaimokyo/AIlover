@@ -12,6 +12,13 @@ from django.conf import settings
 from .style_retriever import TOPICS
 from .story_pipeline import ALIASES
 
+GENERIC_TERMS = {
+    '今天', '时候', '现在', '什么', '为什么', '怎么', '可以', '这个', '那个', '你的', '我的',
+    '就是', '还是', '一下', '一点', '一起', '我们', '你们', '是不', '不是', '真的', '觉得',
+    '想要', '的话', '这样', '那样', '两句', '说两', '陪我', '我说', '好像', '其实', '喜欢',
+    '得很', '你喜', '欢什', '了吧', '了呢',
+}
+
 
 def bundle_path():
     return Path(os.getenv('STORY_DATA_DIR') or Path(settings.DATA_DIR) / 'story_data')
@@ -39,11 +46,11 @@ def expanded_terms(query):
             for other, character in ALIASES.items():
                 if character == slug:
                     result.update(terms(other))
-    return result
+    return result - GENERIC_TERMS
 
 
 @lru_cache(maxsize=8)
-def load_rows(path, mtime, size):
+def load_rows(path, mtime, size, localization_path='', localization_mtime=0, localization_size=0):
     rows, ids = [], set()
     for line in Path(path).read_text(encoding='utf-8').splitlines():
         row = json.loads(line)
@@ -57,22 +64,48 @@ def load_rows(path, mtime, size):
                 raise ValueError('duplicate_evidence_id')
             ids.add(row['id'])
             rows.append(row)
+    if localization_path:
+        originals = {row['id']: row for row in rows}
+        for localized in load_rows(localization_path, localization_mtime, localization_size):
+            original = originals.get(localized['id'])
+            if (not original or localized.get('character') != original.get('character')
+                    or localized.get('source_file') != original.get('source_file')
+                    or localized.get('base_text_sha256') != hashlib.sha256(original['text'].encode('utf-8')).hexdigest()
+                    or localized.get('base_source_sha256') != original.get('source_sha256')
+                    or localized.get('text_language') != 'zh'
+                    or not localized.get('translation_source') or not localized.get('translation_review_status')):
+                raise ValueError('stale_or_invalid_style_localization')
+            # Apply only the allowlisted presentation fields. Character/source
+            # identity always comes from the original runtime bundle.
+            for key in ('text', 'text_language', 'translation_source', 'translation_review_status'):
+                original[key] = localized[key]
+            original['context'] = []
     return tuple(rows)
 
 
-def read_channel(channel, root=None):
-    path = Path(root or bundle_path()) / ('story_knowledge.jsonl' if channel == 'lore' else 'dialogue_examples.jsonl')
+def channel_source(channel, root=None):
+    directory = Path(root or bundle_path())
+    path = directory / ('story_knowledge.jsonl' if channel == 'lore' else 'dialogue_examples.jsonl')
     if not path.is_file():
-        return ()
+        return None
     stat = path.stat()
-    return load_rows(str(path), stat.st_mtime_ns, stat.st_size)
+    overlay = directory / 'dialogue_localizations.jsonl'
+    if channel == 'style' and overlay.is_file():
+        modified = overlay.stat()
+        return str(path), stat.st_mtime_ns, stat.st_size, str(overlay), modified.st_mtime_ns, modified.st_size
+    return str(path), stat.st_mtime_ns, stat.st_size
+
+
+def read_channel(channel, root=None):
+    source = channel_source(channel, root)
+    return load_rows(*source) if source else ()
 
 
 @lru_cache(maxsize=8)
-def lexical_index(path, mtime, size):
+def lexical_index(path, mtime, size, *localization):
     """CJK posting lists, rebuilt only when the source bundle changes."""
     index = {}
-    for row in load_rows(path, mtime, size):
+    for row in load_rows(path, mtime, size, *localization):
         text = row['text'] + ' ' + ' '.join(row.get('keywords', []))
         indexed = terms(text) | set(re.findall(r'[\u3040-\u30ff\u3400-\u9fff]', text))
         for term in indexed:
@@ -153,6 +186,10 @@ class StoryRetriever:
             trace.update(status='degraded', reason='bundle_unreadable', latency_ms=round((time.perf_counter() - started) * 1000, 3))
             return [], trace
         def allowed(row):
+            # A scene can mention several characters. Its speaker's delivery
+            # must never become a style example for another participant.
+            if self.channel == 'style' and row.get('character') != character:
+                return False
             characters = row.get('characters') or [row.get('character')]
             if character not in characters:
                 return False
@@ -166,11 +203,13 @@ class StoryRetriever:
         candidates = {r['id']: r for r in rows if allowed(r)}
         wanted = expanded_terms(query[:2000])
         contextual = expanded_terms(recent[-1000:])
+        if not wanted:
+            trace.update(status='no_match', reason='insufficient_query', latency_ms=round((time.perf_counter() - started) * 1000, 3))
+            return [], trace
         path = Path(self.root or bundle_path()) / ('story_knowledge.jsonl' if self.channel == 'lore' else 'dialogue_examples.jsonl')
         sparse = []
         if rows:
-            stat = path.stat()
-            index = lexical_index(str(path), stat.st_mtime_ns, stat.st_size)
+            index = lexical_index(*channel_source(self.channel, self.root))
             scores = {}
             for term in wanted:
                 for ident in index.get(term, ()):
@@ -179,8 +218,17 @@ class StoryRetriever:
             for term in contextual:
                 for ident in index.get(term, ()):
                     if ident in scores:
-                        scores[ident] += .05
+                        scores[ident] += .05 / max(1, len(contextual))
             sparse = list(scores.items())
+        # When Chinese source translations actually match, prefer them over
+        # Japanese expansion matches; unlocalized sources remain a fallback.
+        if self.channel == 'style' and re.search(r'[\u4e00-\u9fff]', query) and not re.search(r'[\u3040-\u30ff]', query):
+            chinese = [(ident, score) for ident, score in sparse
+                       if candidates[ident].get('text_language') == 'zh'
+                       or (re.search(r'[\u4e00-\u9fff]', candidates[ident]['text'])
+                           and not re.search(r'[\u3040-\u30ff]', candidates[ident]['text']))]
+            if chinese:
+                sparse = chinese
         sparse.sort(key=lambda item: (-item[1], item[0]))
         limit = min(64, max(16, k * 4))
         sparse = sparse[:limit]

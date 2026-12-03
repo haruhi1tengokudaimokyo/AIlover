@@ -1,0 +1,16 @@
+{
+  "cases": [
+    {"id":"recall-hika","slug":"hika","facts":["请叫我阿汐。"],"question":"我们聊了好一阵了，你记得我希望你怎么称呼我吗？","require":["阿汐"]},
+    {"id":"recall-ayame","slug":"ayame","facts":["我不喝奶茶。"],"question":"我以前告诉过你，我喝不喝奶茶？","require":["不喝奶茶"]},
+    {"id":"recall-mugi","slug":"mugi","facts":["我不吃甜食。"],"question":"帮我回忆一下，我平时吃不吃甜食？","require":["不吃甜食"]},
+    {"id":"recall-hotaru","slug":"hotaru","facts":["以后请叫我南禾。"],"question":"你记得我要你叫我什么吗？","require":["南禾"]},
+    {"id":"update-hika","slug":"hika","facts":["叫我白舟。","更正，叫我云川。"],"question":"现在应该怎么称呼我？只用我最后指定的称呼。","require":["云川"],"forbid":["白舟"]},
+    {"id":"update-ayame","slug":"ayame","facts":["我喜欢咖啡。","我现在不喝咖啡。"],"question":"之前我们聊过饮料。我现在喝不喝咖啡？","require":["不喝咖啡"],"forbid":["喜欢咖啡"]},
+    {"id":"update-mugi","slug":"mugi","facts":["我不吃辣椒。","我现在吃辣椒。"],"question":"我后来更正过辣椒的偏好，你记得我现在能不能吃辣椒吗？","require_any":["能吃辣椒","你吃辣椒","可以吃辣椒","你现在吃辣椒"],"forbid":["不吃辣椒","不能吃辣椒"]},
+    {"id":"update-hotaru","slug":"hotaru","facts":["请叫我小枫。","更正，叫我青柚。"],"question":"按之前更正过的，叫我一声就好。","require":["青柚"],"forbid":["小枫"]},
+    {"id":"forget-ayame","slug":"ayame","facts":["请叫我银铃。"],"forget":"name","question":"你还知道我之前想被叫作什么吗？","require_any":["不知道","不记得","没记住","没记得","想不起来","忘了","没告诉","没说过","记不清","你希望","你想让我叫","不知道你的称呼","想我怎么称呼"],"forbid":["银铃"]},
+    {"id":"forget-hotaru","slug":"hotaru","facts":["我喜欢奶茶。"],"forget":"preference:奶茶","question":"我之前到底告没告诉你我爱不爱喝奶茶？","require_any":["不知道","不记得","没记住","没记得","想不起来","忘了","没告诉","没说过","记不清","没印象","不太确定","不确定","没印象","没有告诉"],"forbid":["你喜欢奶茶","你不喜欢奶茶"]},
+    {"id":"unknown-hika","slug":"hika","facts":[],"question":"你记得我给我的小狗起了什么名字吗？","require_any":["不知道","不记得","没记住","没记得","想不起来","忘了","没告诉","没说过","记不清","没印象","不确定","没有告诉","叫什么"]},
+    {"id":"unknown-mugi","slug":"mugi","facts":[],"question":"我前两天穿的是什么颜色的外套，你知道吗？","require_any":["不知道","不记得","没记住","没记得","想不起来","忘了","没告诉","没说过","记不清","没印象","没看见","没看到","不确定","没注意","没见到","没有告诉","什么颜色"]}
+  ]
+}

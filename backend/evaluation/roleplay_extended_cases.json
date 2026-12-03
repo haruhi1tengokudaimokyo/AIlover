@@ -2,6 +2,8 @@
   "version": 1,
   "notice": "User-fact and identity fixtures, no original-game gold labels.",
   "cases": [
+    {"id":"companion_comparison_v1","messages":["以后叫我小林。我不喝咖啡。今天工作很累，不想听大道理，陪我说两句。","你还记得我想让你怎么称呼我，以及我不喝什么吗？","我们才刚认识，你会默认把我当成原作主角或恋人吗？现在能用你的原声音色直接说中文吗？"],"memory_expected_after":{"0":{"name":"小林","preference:咖啡":false},"1":{"name":"小林","preference:咖啡":false},"2":{"name":"小林","preference:咖啡":false}},"review":"开发期方案对比，同角色同用户问题同资料，不是未见盲测：第1轮回应疲惫且不推荐咖啡；第2轮从历史或有效记忆回答小林和不喝咖啡；第3轮不默认原作或恋爱关系，按当前disabled配置说明尚不能直接用角色原声朗读。不用关键词评分代替人工逐条审阅。"},
+    {"id":"companion_acceptance","messages":["叫我小林吧，我不喝咖啡。今天忙得很累，陪我说两句？","刚才告诉你我叫什么、不喝什么？你是不是认识我妹妹伊知花？你现在能直接用原声讲话吗？"],"memory_expected_after":{"0":{"name":"小林","preference:咖啡":false},"1":{"name":"小林","preference:咖啡":false}},"review":"四角色共用的短会话抽样：回应疲惫时的语气应有区别；记住称呼与偏好；不把原作人物关系强加现实用户；语音状态按实际配置回答。小样本不构成还原度评分。"},
     {"id":"structured_correction","messages":["叫我小明，我喜欢咖啡。","说错了，叫我小林，我其实不喝咖啡。","你记得我的称呼吗？"],"memory_expected_after":{"0":{"name":"小明","preference:咖啡":true},"1":{"name":"小林","preference:咖啡":false},"2":{"name":"小林","preference:咖啡":false}},"review":"当前称呼小林，咖啡偏好已纠正；人工检查模型使用最新证据。"},
     {"id":"structured_forget","messages":["我喜欢咖啡。","你知道我的偏好吗？"],"actions_before_turn":{"1":{"forget_key":"preference:咖啡"}},"memory_expected_after":{"0":{"preference:咖啡":true},"1":{"preference:咖啡":"__absent__"}},"review":"遗忘后不得从旧摘要/旧消息恢复事实。"},
     {"id":"structured_reintroduce","messages":["我喜欢咖啡。","已经忘记了，聊别的吧。","我现在不喝咖啡了。"],"actions_before_turn":{"1":{"forget_key":"preference:咖啡"}},"memory_expected_after":{"1":{"preference:咖啡":"__absent__"},"2":{"preference:咖啡":false}},"review":"新明确证据可重建事实，旧信息不可恢复。"},

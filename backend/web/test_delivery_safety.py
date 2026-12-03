@@ -14,6 +14,17 @@ def load_module(name, relative):
 
 
 class DeliverySafetyTests(SimpleTestCase):
+    def test_desktop_uses_os_assigned_port_when_preferred_range_is_reserved(self):
+        module = load_module('launcher_port_fixture', 'launcher.py')
+        socket = Mock()
+        socket.__enter__ = Mock(return_value=socket)
+        socket.__exit__ = Mock(return_value=False)
+        socket.bind.side_effect = [OSError('Windows reserved port')] * 20 + [None]
+        socket.getsockname.return_value = ('127.0.0.1', 52765)
+        with patch.object(module.socket, 'socket', return_value=socket):
+            self.assertEqual(module.find_free_port(8000), 52765)
+        self.assertEqual(socket.bind.call_args.args[0], ('127.0.0.1', 0))
+
     def test_review_selection_excludes_original_and_private_runtime_data(self):
         module = load_module('review_selector_fixture','scripts/package_review.py')
         with tempfile.TemporaryDirectory() as directory:

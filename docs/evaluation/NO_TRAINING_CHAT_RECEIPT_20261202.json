@@ -1,0 +1,61 @@
+{
+  "date": "2026-12-02",
+  "groups": {
+    "USR": {
+      "successful_api_responses": 480,
+      "reported_chat_tokens": 247634,
+      "local_result_files": {
+        "public-usr-20261202/report.json": "5f956b108ffbfdb2b9dfb13a73e41748f745769dd0bc906824f65f001f2e5b64"
+      }
+    },
+    "C3-D, RoleEval, CharacterEval": {
+      "successful_api_responses": 888,
+      "reported_chat_tokens": 325796,
+      "local_result_files": {
+        "public-dialogue-20261202/results-both.json": "273a8b3cb12df8cbbbb5dcf2fdf2b059c7e65896a60e8981cb15b70e8d3efeb0",
+        "public-dialogue-20261202/character-results.json": "7b68841d44a3ef07dd588ec9b860f6c60872aa3851f2c838f885d1756e2fc9d1"
+      },
+      "excluded_superseded_pilot_responses": 600
+    },
+    "Douban character drafts and two selectors": {
+      "successful_api_responses": 863,
+      "reported_chat_tokens": 473025,
+      "local_result_files": {
+        "public-douban-20261202/report.json": "17a583e19198927884485f100ff413da8f4bed032f29dc628e6fbed8824c8f3c",
+        "public-douban-20261202/replication.json": "852fd67731e6b52abeb96b40da558483a25fdd97253816a433429c88e064b6c2"
+      },
+      "provider_blocked_outcomes": 1
+    },
+    "Douban fixed and evolving optimizers": {
+      "successful_api_responses": 339,
+      "reported_chat_tokens": 185728,
+      "local_result_files": {
+        "public-douban-evolution-20261202/report.json": "60effe4f49ded83c498d558b635a8eb67de43042056af0217b226fface6046b3"
+      }
+    },
+    "LongMemEval-S": {
+      "successful_api_responses": 840,
+      "reported_chat_tokens": 1076546,
+      "local_result_files": {
+        "public-memory-20261202/paired-statistics.json": "a636aeec14952ee50d78c767cbc7ed7c50a90d23bda35e9684a2bc74e93de6cc",
+        "public-memory-20261202/second-judge-scores.json": "167757c2af7940530c7e45d7e5a4aa6e3c38f926c07fc6911ac9b21e7ef6a475",
+        "public-memory-20261202/full-retrieval.json": "9d04c4fb112329f51fe255d96276392e271d52e4e6597e4974627f961da2e4e2"
+      },
+      "reranker_input_tokens_separate": 714039
+    },
+    "IFEval and Chinese Multi-IF": {
+      "successful_api_responses": 689,
+      "reported_chat_tokens": 634599,
+      "local_result_files": {
+        "public-rsi-20261202/summary.json": "33b6296e77eafcf48aecb01a6c970d4b9bd082e4f8b5e340ca7ee01a42642648",
+        "public-rsi-guarded-20261202/summary.json": "31843d6959b82e4dd2373d5529ea87e42af87f479372a11dc7bea94d60eb9d6c",
+        "public-rsi-zh-20261202/summary.json": "32607ef6fc75067b079c16fc447232d86002afef83c7eeeb5f3678e7dd2ab698",
+        "public-rsi-format-20261202/summary.json": "d1a6382f4231a3adb0b4771d782c714516f2f79f1a4a1465f5f4c2ae55174ef2",
+        "public-rsi-20261202/author-reference-replay.json": "7cf046ef10adefb2930a685fc6086a3cd2f36f3082c10f2dbdba071e1da657ef"
+      }
+    }
+  },
+  "successful_api_responses": 4099,
+  "reported_chat_tokens": 2943328,
+  "counting": "Retained successful study API responses, including rerank and completed policy proposals. Pilot, connectivity checks, blocked responses and unsaved network retries are excluded."
+}

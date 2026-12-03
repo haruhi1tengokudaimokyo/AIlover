@@ -5,7 +5,7 @@ from typing import TypedDict, Annotated, Sequence
 from django.conf import settings
 from django.utils.timezone import now, localtime
 from langchain_core.tools import tool
-from langchain_core.messages import BaseMessage
+from langchain_core.messages import BaseMessage, SystemMessage
 from langchain_core.runnables import RunnableLambda
 from langchain_openai import ChatOpenAI
 from langgraph.constants import START, END
@@ -82,18 +82,27 @@ class ChatGraph:
                 }
             )
         llm = owned_model if route else owned_model.bind_tools(tools)
+        from web.documents.utils.reply_intent import WRITER_MARKER
+        from web.reply_writer import create_reply_writer
+        writer = create_reply_writer(character_slug) if route and route.get('provider') == 'dashscope' else None
+
+        def model_for(messages):
+            if (writer is not None and messages and isinstance(messages[0], SystemMessage)
+                    and messages[0].additional_kwargs.get(WRITER_MARKER) is True):
+                return writer
+            return llm
 
         class AgentState(TypedDict):
             messages: Annotated[Sequence[BaseMessage], add_messages]
 
         def model_call(state: AgentState) -> AgentState:
-            res = llm.invoke(state['messages'])
+            res = model_for(state['messages']).invoke(state['messages'])
             return {'messages': [res]}
 
         async def async_model_call(state: AgentState) -> AgentState:
             # Stream/cancel through AsyncOpenAI instead of blocking an executor
             # thread whose HTTP request could survive task cancellation.
-            res = await llm.ainvoke(state['messages'])
+            res = await model_for(state['messages']).ainvoke(state['messages'])
             return {'messages': [res]}
 
         def should_continue(state: AgentState) -> str:

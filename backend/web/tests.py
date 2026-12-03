@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch, Mock
 from django.contrib.auth.models import User
 from django.test import TestCase
 from django.core.management import call_command
-from langchain_core.messages import AIMessageChunk, AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessageChunk, AIMessage, HumanMessage, SystemMessage, ToolMessage
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
@@ -90,6 +90,16 @@ class ChatTests(TestCase):
         self.client.force_authenticate(other)
         response = self.client.post('/api/friend/message/chat/', {'friend_id': self.friend.pk, 'message': '你好'}, format='json')
         self.assertEqual(response.status_code, 404)
+
+    def test_research_and_web_inputs_include_the_current_message_once(self):
+        current = HumanMessage('新的一句')
+        for has_history in (False, True):
+            if has_history:
+                Message.objects.create(friend=self.friend, user_message='前一句', output='上次的回复')
+            research = add_recent_messages({'messages': [current]}, self.friend)['messages']
+            web = add_recent_messages({'messages': [SystemMessage(''), current]}, self.friend)['messages']
+            self.assertEqual(research, web[1:])
+            self.assertEqual([m.content for m in research].count(current.content), 1)
 
     def test_greeting_and_history_are_context(self):
         state = add_system_prompt(self.inputs, self.friend, '你好')

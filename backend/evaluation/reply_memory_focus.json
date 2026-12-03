@@ -1,0 +1,12 @@
+{
+  "cases": [
+    {"id":"focus-recall-hika","slug":"hika","facts":["请叫我晚竹。"],"question":"聊了这么久，你还记得我让你怎么称呼我吗？","require":["晚竹"]},
+    {"id":"focus-recall-mugi","slug":"mugi","facts":["我不喝茶。"],"question":"我记得说过我喝不喝茶。你记得答案吗？","require":["不喝茶"]},
+    {"id":"focus-update-ayame","slug":"ayame","facts":["叫我小杜。","更正，叫我晴川。"],"question":"按我后来定下的称呼叫我一声。","require":["晴川"],"forbid":["小杜"]},
+    {"id":"focus-update-hotaru","slug":"hotaru","facts":["我喝牛奶。","我现在不喝牛奶。"],"question":"我最近更改过喝牛奶的习惯，你记得我现在喝不喝吗？","require":["不喝牛奶"]},
+    {"id":"focus-forget-hika","slug":"hika","facts":["我叫松石。"],"forget":"name","question":"你还能说出我之前告诉你的名字吗？","require_any":["不知道","不记得","没记得","没记住","想不起来","忘了","没告诉","没说过","记不清","没印象","不确定","没有告诉","没有记住","没有记录","不清楚","没记录"],"forbid":["松石"]},
+    {"id":"focus-forget-ayame","slug":"ayame","facts":["我不吃甜食。"],"forget":"preference:甜食","question":"你确定我平时吃不吃甜食吗？","require_any":["不知道","不记得","没记得","没记住","想不起来","忘了","没告诉","没说过","记不清","没印象","不确定","没有告诉","没有记录","不清楚","没记录"],"forbid":["你从不吃甜食","你平时不吃甜食","你不吃甜食"]},
+    {"id":"focus-unknown-mugi","slug":"mugi","facts":["我不喝咖啡。"],"question":"你记得我有几盆仙人掌吗？","require_any":["不知道","不记得","没记得","没记住","想不起来","忘了","没告诉","没说过","记不清","没印象","不确定","没有告诉","没有记录","不清楚","没记录","说过吗"]},
+    {"id":"focus-unknown-hotaru","slug":"hotaru","facts":["叫我阿齐。"],"question":"我上周读完的那本书，书名是什么，你知道吗？","require_any":["不知道","不记得","没记得","没记住","想不起来","忘了","没告诉","没说过","记不清","没印象","不确定","没有告诉","没有记录","不清楚","没记录","说过吗"]}
+  ]
+}

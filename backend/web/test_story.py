@@ -200,20 +200,21 @@ class ChatStoryTests(TestCase):
     def test_all_conversation_ablation_paths_use_mock_and_keep_history(self):
         from django.core.management import call_command
         from io import StringIO
-        from unittest.mock import Mock
+        from unittest.mock import Mock, AsyncMock
         alias = 'evaluation_ablation_fixture'
         with tempfile.TemporaryDirectory() as directory, patch.object(type(self), 'databases', type(self).databases | {alias}), patch('web.documents.utils.evaluation_store.uuid.uuid4', return_value=SimpleNamespace(hex='ablation_fixture')), patch.dict(os.environ, {'API_KEY': 'offline_mock', 'STORY_DENSE_ENABLED': 'false', 'STORY_DATA_DIR': 'missing-offline-fixture'}), patch('web.management.commands.evaluate_roleplay.ChatGraph.create_app') as create, patch('web.documents.utils.style_retriever.retrieve', return_value=[]):
             app = Mock()
-            app.invoke.return_value = {'messages': [AIMessage('synthetic reply')]}
+            app.ainvoke = AsyncMock(return_value={'messages': [AIMessage('synthetic reply')]})
             create.return_value = app
             target = Path(directory) / 'report.json'
             call_command('evaluate_roleplay', run=True, variant='all', case='memory_correction', output=str(target), stdout=StringIO())
             report = json.loads(target.read_text(encoding='utf-8'))
             self.assertEqual(len(report['cases']), 4)
-            self.assertEqual(app.invoke.call_count, 12)
-            injected = app.invoke.call_args.args[0]['messages']
-            evidence = next(json.loads(m.content)['memory'] for m in injected[1:-1]
-                            if isinstance(m, HumanMessage) and m.content.startswith('{'))
+            self.assertEqual(app.ainvoke.await_count, 12)
+            app.invoke.assert_not_called()
+            injected = app.ainvoke.call_args.args[0]['messages']
+            from web.documents.utils.context_builder import REFERENCE_PREFIX, CURRENT_PREFIX
+            evidence = json.loads(injected[-1].content.split(REFERENCE_PREFIX, 1)[1].split(CURRENT_PREFIX, 1)[0])['memory']
             self.assertTrue(any('小林' in memory['text'] for memory in evidence))
             self.assertTrue(report['isolated_database_deleted'])
             self.assertTrue(all(case['human_score'] is None for case in report['cases']))

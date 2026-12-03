@@ -16,12 +16,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--data-dir', required=True)
     parser.add_argument('--port', type=int, default=8007)
+    parser.add_argument('--game-characters', action='store_true', help='Use the four local character cards and existing art in the isolated database')
     args = parser.parse_args()
     data = Path(args.data_dir).resolve()
     if not data.is_relative_to(root / 'backend/evaluations') or data.exists():
         raise SystemExit('Use a NEW directory beneath backend/evaluations; existing data is never modified.')
     data.mkdir(parents=True)
     os.environ.update(AI_LOVER_DATA_DIR=str(data), API_KEY='OFFLINE_UI_FIXTURE_NOT_A_REAL_KEY',
+                      AI_LOVER_MEDIA_ROOT=str(root / 'backend/media'), CHARACTER_MODELS_ENABLED='false',
+                      DASHSCOPE_API_KEY='', RUNPOD_API_KEY='', ASR_API_KEY='',
                       MODEL='offline-ui-fixture', TTS_ENABLED='false', STORY_DENSE_ENABLED='false',
                       MEMORY_MODE='structured', DEBUG='True', ROLEPLAY_DEBUG_TRACE='true',
                       STORY_DATA_DIR=str(data / 'story_data'), DJANGO_SETTINGS_MODULE='backend.settings')
@@ -43,8 +46,15 @@ def main():
     call_command('migrate', interactive=False, verbosity=0)
     user = User.objects.create_user(username='ui_fixture', password='OfflineUI_2026!')
     profile = UserProfile.objects.create(user=user)
-    character = Character.objects.create(author=profile, name='离线核验角色', slug='synthetic',
-        profile='仅用于软件界面核验，不代表原作人物或真实模型效果。', greeting='这是隔离的合成核验环境。')
+    if args.game_characters:
+        for slug in ('hika', 'ayame', 'mugi', 'hotaru'):
+            card = json.loads((root / f'backend/seed_cards/{slug}.json').read_text(encoding='utf-8'))
+            Character.objects.create(author=profile, slug=slug, name=card['name'], profile=card['profile'],
+                greeting=card['greeting'], quick_replies=json.dumps(card['quick_replies'], ensure_ascii=False), voice='')
+        character = Character.objects.get(slug='hika')
+    else:
+        character = Character.objects.create(author=profile, name='离线核验角色', slug='synthetic',
+            profile='仅用于软件界面核验，不代表原作人物或真实模型效果。', greeting='这是隔离的合成核验环境。')
     friend = Friend.objects.create(me=profile, character=character)
     source = Message.objects.create(friend=friend, user_message='叫我界面测试者', input='', output='合成来源消息。')
     process_job(enqueue(source).pk)
@@ -56,11 +66,15 @@ def main():
 
     class FixtureGraph:
         async def astream(self, *args, **kwargs):
+            current = str(args[0]['messages'][-1].content)
             text = '这是离线界面核验的合成回复，不代表真实角色能力。文字分段用于验证停止、下一轮隔离与记忆来源显示。'
-            for char in text:
-                await asyncio.sleep(.08)
+            for index, char in enumerate(text):
+                if '【测试断线】' in current and index > 10:
+                    from web.cloud_models import TextServiceError
+                    raise TextServiceError('interrupted')
+                await asyncio.sleep(.3 if '【测试慢速】' in current else .04)
                 yield AIMessageChunk(content=char), {}
-    ChatGraph.create_app = staticmethod(lambda: FixtureGraph())
+    ChatGraph.create_app = staticmethod(lambda *args, **kwargs: FixtureGraph())
     ASRView.post = lambda self, request: Response({'result':'离线核验不调用 ASR 服务'},status=503)
     print(f'OFFLINE UI FIXTURE pid={os.getpid()} port={args.port}; database isolated; all external APIs disabled.',flush=True)
     application = get_wsgi_application()

@@ -14,7 +14,7 @@ import httpx
 from django.conf import settings
 from django.test import SimpleTestCase
 from langchain_core.messages import HumanMessage
-from web.cloud_models import DashScopeCustomChat, RunPodVoiceProvider
+from web.cloud_models import DashScopeCustomChat, RunPodVoiceProvider, TextServiceError
 from web.views.friend.message.chat.voice import SentenceQueue
 
 
@@ -92,7 +92,7 @@ class CloudProviderTests(SimpleTestCase):
                 data = json.loads(request.content)
                 self.assertTrue(data['parameters']['incremental_output'])
                 self.assertEqual(data['model'], 'custom-fixture')
-                return httpx.Response(200, text='data: {"output":{"choices":[{"message":{"content":"你好"}}]}}\n\n',
+                return httpx.Response(200, text='data: {"output":{"choices":[{"message":{"content":"你好"},"finish_reason":"stop"}]},"usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}\n\n',
                                       headers={'Content-Type': 'text/event-stream'})
             client = httpx.AsyncClient
             with patch.dict(os.environ, DASHSCOPE_API_KEY='fixture'), patch('web.cloud_models.httpx.AsyncClient',
@@ -100,7 +100,48 @@ class CloudProviderTests(SimpleTestCase):
                 chunks = [c async for c in DashScopeCustomChat(model_id='custom-fixture')._astream([HumanMessage('你好')])]
                 reply = await DashScopeCustomChat(model_id='custom-fixture').ainvoke([HumanMessage('你好')])
                 self.assertEqual(reply.content, '你好')
+                self.assertEqual(reply.usage_metadata['total_tokens'], 12)
             self.assertEqual(chunks[0].message.content, '你好')
+        asyncio.run(run())
+
+    def test_dashscope_cumulative_usage_is_emitted_only_once(self):
+        async def run():
+            packets = [
+                {'output': {'choices': [{'message': {'content': '你'}, 'finish_reason': 'null'}]},
+                 'usage': {'input_tokens': 10, 'output_tokens': 1, 'total_tokens': 11}},
+                {'output': {'choices': [{'message': {'content': '好'}, 'finish_reason': 'stop'}]},
+                 'usage': {'input_tokens': 10, 'output_tokens': 2, 'total_tokens': 12}},
+            ]
+            client = httpx.AsyncClient
+            body = ''.join('data: ' + json.dumps(p) + '\n\n' for p in packets)
+            transport = httpx.MockTransport(lambda req: httpx.Response(200, text=body))
+            with patch.dict(os.environ, DASHSCOPE_API_KEY='fixture'), patch('web.cloud_models.httpx.AsyncClient',
+                    side_effect=lambda **kw: client(transport=transport, **kw)):
+                chunks = [c async for c in DashScopeCustomChat(model_id='fixture')._astream([HumanMessage('你好')])]
+                self.assertEqual(''.join(c.message.content for c in chunks), '你好')
+                counts = [c.message.usage_metadata for c in chunks if c.message.usage_metadata]
+                self.assertEqual(counts, [{'input_tokens': 10, 'output_tokens': 2, 'total_tokens': 12}])
+        asyncio.run(run())
+
+    def test_dashscope_incomplete_rejected_and_auth_errors_are_safe(self):
+        async def run():
+            for status, body, expected in [
+                (200, 'data: {"output":{"choices":[{"message":{"content":"半句话"}}]}}\n\n', 'interrupted'),
+                (200, 'data: [DONE]\n\n', 'interrupted'),
+                (200, 'data: {"output":{"choices":[{"finish_reason":"length"}]}}\n\n', 'length'),
+                (200, 'data: {"code":"Error","message":"private-upstream-details"}\n\n', 'rejected'),
+                (401, 'private-upstream-details', 'authentication'),
+                (429, 'private-upstream-details', 'rate_limit'),
+                (503, 'private-upstream-details', 'unavailable'),
+            ]:
+                client = httpx.AsyncClient
+                transport = httpx.MockTransport(lambda req: httpx.Response(status, text=body))
+                with patch.dict(os.environ, DASHSCOPE_API_KEY='fixture'), patch('web.cloud_models.httpx.AsyncClient',
+                        side_effect=lambda **kw: client(transport=transport, **kw)):
+                    with self.assertRaises(TextServiceError) as caught:
+                        await DashScopeCustomChat(model_id='fixture').ainvoke([HumanMessage('你好')])
+                    self.assertEqual(caught.exception.code, expected)
+                    self.assertNotIn('private-upstream-details', caught.exception.user_message)
         asyncio.run(run())
 
 
